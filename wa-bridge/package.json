@@ -1,0 +1,17 @@
+{
+  "name": "wa-bridge",
+  "version": "1.0.0",
+  "description": "QR-linked WhatsApp bridge (Baileys) for the sales AI agent",
+  "main": "index.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "6.7.9",
+    "axios": "1.7.9",
+    "express": "4.21.2",
+    "pino": "9.5.0",
+    "qrcode": "1.5.4"
+  }
+}

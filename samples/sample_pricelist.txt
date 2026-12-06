@@ -1,0 +1,31 @@
+# ACME Retail Software — Products, Prices & FAQ (sample knowledge base)
+
+## Products and prices (per year, INR)
+Product            | Monthly | Yearly  | Notes
+Billing Software   | 499     | 4999    | GST invoices, barcode, 1 counter
+POS System         | 999     | 9999    | Billing + inventory, up to 3 counters
+Inventory Suite    | 1499    | 14999   | Multi-branch stock, purchase orders
+CCTV Kit (4 cam)   | -       | 18999   | One-time, includes installation
+
+## Renewal
+All yearly plans renew every 12 months. Renewal price is the same as the yearly price above.
+Customers who renew before expiry get 1 extra month free.
+
+## Features
+- Billing Software: GST-ready invoices, barcode scanning, daily sales report.
+- POS System: everything in Billing plus stock tracking and multi-counter support.
+- Inventory Suite: multi-branch inventory, supplier purchase orders, low-stock alerts.
+- All products support Malayalam and English bills.
+
+## FAQ
+Q: Is there a free demo?
+A: Yes, we offer a free 15-minute demo. A team member will arrange it.
+
+Q: Do you provide training?
+A: Yes, free onboarding training is included with every yearly plan.
+
+Q: Can I use it on multiple branches?
+A: Yes, the Inventory Suite is designed for multi-branch businesses.
+
+Q: What about support?
+A: Phone and WhatsApp support, 9 AM to 8 PM, Monday to Saturday.
