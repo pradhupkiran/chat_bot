@@ -11,6 +11,9 @@ class Settings(BaseSettings):
     secret_key: str = "dev-insecure-change-me"
     access_token_expire_minutes: int = 720
     timezone: str = "Asia/Kolkata"
+    # comma-separated origins allowed to call the API from another site.
+    # Empty = same-origin only (the panel is served via nginx at /api, so that is enough).
+    cors_origins: str = ""
 
     # first admin bootstrap
     admin_email: str = "admin@example.com"

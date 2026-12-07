@@ -6,8 +6,8 @@ import re
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import Contact, Conversation, Message, DEFAULT_TAGS
-from ..settings_store import llm_config
+from ..models import Contact, Conversation, Message, Document
+from ..settings_store import llm_config, tag_defs
 from ..llm import get_provider
 from ..rag.retrieve import search
 from .prompt import build_system, build_user
@@ -32,6 +32,34 @@ def apply_safety_net(incoming: str, result: dict) -> dict:
         result["handover"] = True
         result["handover_reason"] = result.get("handover_reason") or "matched handover keyword"
     return result
+
+
+def apply_tag_rules(tag, handover: bool, reason: str, defs: list[dict]) -> tuple[str, bool, str]:
+    """Keep only known tags; a tag marked "hand over" in Settings forces a handover."""
+    by_name = {t["name"]: t for t in defs}
+    if tag not in by_name:
+        return "", handover, reason
+    if by_name[tag].get("handover") and not handover:
+        handover = True
+        reason = reason or f"tagged {by_name[tag].get('label') or tag}"
+    return tag, handover, reason
+
+
+def shareable_documents(db: Session) -> dict[str, Document]:
+    """Files the AI may send: enabled + marked shareable on the Knowledge Base page."""
+    docs = db.query(Document).filter(Document.shareable.is_(True), Document.enabled.is_(True)).all()
+    return {d.filename: d for d in docs}
+
+
+def pick_attachment(attach, shareable: dict) -> str:
+    """The AI's "attach" value, only if it names a shareable file (case-insensitive)."""
+    name = (attach or "").strip() if isinstance(attach, str) else ""
+    if not name:
+        return ""
+    if name in shareable:
+        return name
+    lower = {k.lower(): k for k in shareable}
+    return lower.get(name.lower(), "")
 
 
 def _parse_json(text: str) -> dict | None:
@@ -74,17 +102,19 @@ def generate_reply(db: Session, conversation: Conversation, incoming: str) -> di
 
     cfg = llm_config(db)
     provider = get_provider(cfg)
-    system = build_system()
-    user = build_user(cprofile, history, passages, incoming)
+    defs = tag_defs(db)
+    system = build_system(defs)
+    shareable = shareable_documents(db)
+    user = build_user(cprofile, history, passages, incoming, list(shareable))
 
     raw = provider.complete(system, user, max_tokens=800)
     data = _parse_json(raw) or {}
 
     lang = data.get("language") or detect_language(incoming)
-    tag = data.get("tag") if data.get("tag") in DEFAULT_TAGS else ""
+    tag, handover, reason = apply_tag_rules(
+        data.get("tag"), bool(data.get("handover")), (data.get("handover_reason") or "").strip(), defs,
+    )
     reply = (data.get("reply") or "").strip()
-    handover = bool(data.get("handover"))
-    reason = (data.get("handover_reason") or "").strip()
 
     # safety nets
     if not reply:
@@ -101,5 +131,6 @@ def generate_reply(db: Session, conversation: Conversation, incoming: str) -> di
         "tag": tag,
         "handover": handover,
         "handover_reason": reason,
+        "attach": pick_attachment(data.get("attach"), shareable),
         "passages": passages,
     })

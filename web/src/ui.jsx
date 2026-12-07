@@ -1,3 +1,6 @@
+import { useEffect, useState } from "react";
+import { api } from "./api";
+
 export function Page({ title, actions, children }) {
   return (
     <div>
@@ -54,17 +57,37 @@ export function Badge({ children, color = "slate" }) {
   return <span className={`inline-block px-2 py-0.5 rounded text-xs font-medium ${map[color]}`}>{children}</span>;
 }
 
-export const TAG_LABELS = {
-  interested: "🔥 Interested",
-  demo_requested: "📅 Demo requested",
-  call_back_later: "⏰ Call back later",
-  not_interested: "🚫 Not interested",
-  complaint: "⚠️ Complaint",
-};
+// ---- reply tags (editable in Settings; loaded once from /api/tags) ----
+let tagCache = null;
+let tagPromise = null;
+const tagListeners = new Set();
 
-export function tagColor(tag) {
-  return (
-    { interested: "green", demo_requested: "blue", call_back_later: "amber", not_interested: "slate", complaint: "red" }[tag] ||
-    "slate"
-  );
+export function reloadTags() {
+  tagPromise = api.get("/tags").then((t) => {
+    tagCache = t;
+    tagListeners.forEach((fn) => fn(t));
+    return t;
+  });
+  return tagPromise;
+}
+
+export function useTags() {
+  const [tags, setTags] = useState(tagCache || []);
+  useEffect(() => {
+    tagListeners.add(setTags);
+    if (!tagCache && !tagPromise) reloadTags().catch(() => {});
+    else if (tagCache) setTags(tagCache);
+    return () => tagListeners.delete(setTags);
+  }, []);
+  return tags;
+}
+
+export function tagInfo(tags, name) {
+  return tags.find((t) => t.name === name) || { name, label: name, color: "slate" };
+}
+
+export function TagBadge({ tags, tag }) {
+  if (!tag) return <span>—</span>;
+  const t = tagInfo(tags, tag);
+  return <Badge color={t.color}>{t.label || tag}</Badge>;
 }

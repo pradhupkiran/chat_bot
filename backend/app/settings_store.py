@@ -14,7 +14,10 @@ from .models import AppSetting
 from .config import settings as env
 
 # settings whose values are secrets: encrypted at rest, never returned to the UI
-SECRET_KEYS = {"anthropic_api_key", "gemini_api_key", "openai_api_key", "meta_access_token"}
+SECRET_KEYS = {
+    "anthropic_api_key", "gemini_api_key", "openai_api_key", "meta_access_token",
+    "custom_embed_api_key",
+}
 
 
 def _fernet() -> Fernet:
@@ -91,18 +94,77 @@ def llm_config(db: Session) -> dict:
     }
 
 
+def embed_config(db: Session) -> dict:
+    """Which embedding provider turns document text into vectors (see rag/embed.py)."""
+    llm = llm_config(db)
+    return {
+        "provider": get_setting(db, "embed_provider", "local"),
+        "model": get_setting(db, "embed_model", ""),          # "" = provider default
+        "dimensions": get_setting(db, "embed_dimensions", None),  # gemini/openai/custom only
+        "base_url": get_setting(db, "embed_base_url", ""),     # custom only
+        "gemini_api_key": llm["gemini_api_key"],
+        "openai_api_key": llm["openai_api_key"],
+        "custom_embed_api_key": get_setting(db, "custom_embed_api_key", ""),
+    }
+
+
+def extract_config(db: Session) -> dict:
+    """How text is pulled out of uploaded documents (see rag/extract.py).
+
+    provider: local (pypdf/docx/xlsx, free) | gemini | claude | openai (AI reads the file)
+    mode:     auto   = AI only for images and PDFs where local extraction finds little text
+              always = AI for every PDF and image
+    """
+    llm = llm_config(db)
+    return {
+        "provider": get_setting(db, "extract_provider", "local"),
+        "model": get_setting(db, "extract_model", ""),  # "" = provider default
+        "mode": get_setting(db, "extract_mode", "auto"),
+        "anthropic_api_key": llm["anthropic_api_key"],
+        "gemini_api_key": llm["gemini_api_key"],
+        "openai_api_key": llm["openai_api_key"],
+    }
+
+
 def wa_config(db: Session) -> dict:
     return {
         "provider": get_setting(db, "wa_provider", env.wa_provider),
         "bridge_url": env.wa_bridge_url,
         "bridge_token": env.wa_bridge_token,
         "meta_phone_number_id": get_setting(db, "meta_phone_number_id", env.meta_phone_number_id),
+        "meta_waba_id": get_setting(db, "meta_waba_id", ""),
         "meta_access_token": get_setting(db, "meta_access_token", env.meta_access_token),
         "meta_verify_token": env.meta_verify_token,
         "meta_app_secret": env.meta_app_secret,
     }
 
 
+def tag_defs(db: Session) -> list[dict]:
+    """The reply tags as [{name, label, color, description, hot, handover, builtin}].
+
+    Older installs stored a plain list of names; those are upgraded on read.
+    Built-in tags are always present.
+    """
+    from .models import DEFAULT_TAG_DEFS, BUILTIN_TAGS
+    defaults = {t["name"]: t for t in DEFAULT_TAG_DEFS}
+    stored = get_setting(db, "tags", None) or [t["name"] for t in DEFAULT_TAG_DEFS]
+    out, seen = [], set()
+    for item in stored:
+        d = {"name": item} if isinstance(item, str) else dict(item or {})
+        name = d.get("name")
+        if not name or name in seen:
+            continue
+        base = defaults.get(name, {"label": name.replace("_", " ").capitalize(), "color": "slate",
+                                   "hot": False, "handover": False, "description": ""})
+        merged = {**base, **{k: v for k, v in d.items() if v is not None}, "name": name}
+        merged["builtin"] = name in BUILTIN_TAGS
+        out.append(merged)
+        seen.add(name)
+    for t in DEFAULT_TAG_DEFS:  # a built-in tag can't go missing
+        if t["name"] not in seen:
+            out.append({**t, "builtin": True})
+    return out
+
+
 def tags(db: Session) -> list[str]:
-    from .models import DEFAULT_TAGS
-    return get_setting(db, "tags", DEFAULT_TAGS)
+    return [t["name"] for t in tag_defs(db)]

@@ -7,10 +7,10 @@ from sqlalchemy import func
 from ..db import get_db
 from ..models import User, Message, Lead, Contact, CampaignSend, ROLE_ADMIN
 from ..security import current_user
+from ..settings_store import tag_defs
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
-HOT_TAGS = ["interested", "demo_requested"]
 
 
 def _since(days: int):
@@ -19,9 +19,10 @@ def _since(days: int):
 
 def _range_stats(db: Session, days: int) -> dict:
     since = _since(days)
+    hot_tags = [t["name"] for t in tag_defs(db) if t.get("hot")]
     sent = db.query(Message).filter(Message.direction == "out", Message.created_at >= since).count()
     replies = db.query(Message).filter(Message.direction == "in", Message.created_at >= since).count()
-    hot = db.query(Lead).filter(Lead.created_at >= since, Lead.tag.in_(HOT_TAGS)).count()
+    hot = db.query(Lead).filter(Lead.created_at >= since, Lead.tag.in_(hot_tags)).count()
     demos = db.query(Lead).filter(Lead.created_at >= since, Lead.tag == "demo_requested").count()
     won = db.query(Lead).filter(Lead.created_at >= since, Lead.status == "won").count()
     return {

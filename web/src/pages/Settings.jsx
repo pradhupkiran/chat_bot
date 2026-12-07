@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { Page, Card, Btn, Input, Select, Badge } from "../ui.jsx";
+import { Page, Card, Btn, Input, Select, Badge, reloadTags } from "../ui.jsx";
 
 const MODELS = {
   claude: ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"],
@@ -13,7 +13,195 @@ const KEY_FIELDS = [
   { key: "gemini_api_key", label: "Gemini (Google) API key", hint: "from Google AI Studio" },
   { key: "openai_api_key", label: "OpenAI (GPT) API key", hint: "starts with sk-" },
   { key: "meta_access_token", label: "Meta WhatsApp Cloud API access token", hint: "only for Cloud API mode" },
+  { key: "custom_embed_api_key", label: "Custom embedding server API key", hint: "optional — many local servers need none" },
 ];
+
+const EMBED_MODELS = {
+  local: ["intfloat/multilingual-e5-large", "sentence-transformers/paraphrase-multilingual-mpnet-base-v2", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"],
+  gemini: ["gemini-embedding-001", "text-embedding-004"],
+  openai: ["text-embedding-3-small", "text-embedding-3-large"],
+  custom: ["bge-m3", "nomic-embed-text", "mxbai-embed-large", "snowflake-arctic-embed2"],
+};
+const EXTRACT_MODELS = {
+  gemini: ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite"],
+  claude: ["claude-haiku-5-5", "claude-sonnet-5-5"],
+  openai: ["gpt-4o-mini", "gpt-4o"],
+};
+const EMBED_HELP = {
+  local: "Runs on this PC: free and private, but uses ~2 GB RAM in the worker. Multilingual models handle Malayalam.",
+  gemini: "Google's embedding API (uses your Gemini key). Good Malayalam support; frees the worker's RAM. Document text is sent to Google.",
+  openai: "OpenAI's embedding API (uses your OpenAI key). Document text is sent to OpenAI.",
+  custom: "Any server with an OpenAI-compatible /v1/embeddings endpoint — e.g. Ollama (http://host.docker.internal:11434/v1), LM Studio, vLLM, Jina.",
+};
+
+function TagEditor({ initial, colors, timezone }) {
+  const [rows, setRows] = useState(initial);
+  const [msg, setMsg] = useState("");
+  useEffect(() => setRows(initial), [initial]);
+
+  function edit(i, k, v) { setRows(rows.map((r, j) => (j === i ? { ...r, [k]: v } : r))); setMsg(""); }
+  function add() { setRows([...rows, { name: "", label: "", color: "slate", description: "", hot: false, handover: false }]); }
+  function remove(i) { setRows(rows.filter((_, j) => j !== i)); }
+  async function save() {
+    try {
+      await api.patch("/settings", { values: { tags: rows } });
+      const fresh = await reloadTags();
+      setRows(fresh);
+      setMsg("Saved ✓ — the AI uses these from the next message.");
+    } catch (e) { setMsg(e.message); }
+  }
+
+  return (
+    <Card className="p-4 mt-4">
+      <div className="flex items-center justify-between mb-1">
+        <h2 className="font-semibold">🏷️ Reply tags</h2>
+        <div className="flex gap-2"><Btn variant="ghost" onClick={add}>+ Add tag</Btn><Btn onClick={save}>Save tags</Btn></div>
+      </div>
+      <p className="text-xs text-slate-400 mb-3">
+        The AI puts one tag on every customer message, using the description to decide. <b>Hand over</b> = a tag that always
+        pauses the AI and creates a lead. <b>Hot</b> = counted as a hot lead on the Dashboard and listed first on Leads.
+        Built-in tags can be edited but not removed. Timezone: {timezone}.
+      </p>
+      {msg && <p className={`text-sm mb-2 ${msg.startsWith("Saved") ? "text-emerald-700" : "text-red-600"}`}>{msg}</p>}
+      <table className="w-full text-sm">
+        <thead className="text-left text-xs text-slate-500">
+          <tr><th className="p-1">Label</th><th className="p-1">When to use it (for the AI)</th><th className="p-1">Colour</th><th className="p-1 text-center">Hand over</th><th className="p-1 text-center">Hot</th><th></th></tr>
+        </thead>
+        <tbody>
+          {rows.map((t, i) => (
+            <tr key={t.name || `new-${i}`} className="border-t">
+              <td className="p-1 w-48">
+                <Input value={t.label || ""} onChange={(e) => edit(i, "label", e.target.value)} placeholder="e.g. 💰 Price asked" />
+                <div className="text-[10px] text-slate-400 mt-0.5">{t.name || "name made from label"}{t.builtin && " · built-in"}</div>
+              </td>
+              <td className="p-1"><Input value={t.description || ""} onChange={(e) => edit(i, "description", e.target.value)} placeholder="e.g. asks for the price of a product" /></td>
+              <td className="p-1 w-28">
+                <Select value={t.color} onChange={(e) => edit(i, "color", e.target.value)}>
+                  {colors.map((c) => <option key={c} value={c}>{c}</option>)}
+                </Select>
+              </td>
+              <td className="p-1 text-center"><input type="checkbox" checked={!!t.handover} onChange={(e) => edit(i, "handover", e.target.checked)} /></td>
+              <td className="p-1 text-center"><input type="checkbox" checked={!!t.hot} onChange={(e) => edit(i, "hot", e.target.checked)} /></td>
+              <td className="p-1 text-right">
+                <Badge color={t.color}>{t.label || "preview"}</Badge>
+                {!t.builtin && <button className="ml-2 text-red-600 text-xs" onClick={() => remove(i)}>Remove</button>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Card>
+  );
+}
+
+function KnowledgeBaseSettings({ kb, form, set, keys }) {
+  const [test, setTest] = useState(null);
+  const [reindex, setReindex] = useState("");
+  const ep = form.embed_provider;
+  const xp = form.extract_provider;
+  const changed =
+    ep !== kb.embed_provider || (form.embed_model || "") !== kb.embed_model ||
+    String(form.embed_dimensions || "") !== String(kb.embed_dimensions || "") ||
+    (form.embed_base_url || "") !== kb.embed_base_url;
+  const keyFor = { gemini: "gemini_api_key", openai: "openai_api_key", claude: "anthropic_api_key" };
+
+  async function runTest() {
+    setTest({ running: true });
+    try { setTest(await api.post("/settings/embed/test")); }
+    catch (e) { setTest({ ok: false, error: e.message }); }
+  }
+  async function reindexAll() {
+    try {
+      const r = await api.post("/kb/reindex-all");
+      setReindex(`${r.queued} document(s) queued — watch progress on the Knowledge Base page.`);
+    } catch (e) { setReindex(e.message); }
+  }
+
+  return (
+    <Card className="p-4 mt-4">
+      <h2 className="font-semibold mb-3">📚 Knowledge base</h2>
+      <div className="grid md:grid-cols-2 gap-6">
+        <div className="space-y-3">
+          <h3 className="text-sm font-semibold text-slate-600">Embeddings (search)</h3>
+          <p className="text-xs text-slate-400">Turns document text into vectors so the bot can find the right passage for each question.</p>
+          <div><label className="text-sm">Provider</label>
+            <Select value={ep} onChange={(e) => { set("embed_provider", e.target.value); set("embed_model", ""); set("embed_dimensions", ""); }}>
+              <option value="local">Local (on this PC)</option>
+              <option value="gemini">Gemini (Google)</option>
+              <option value="openai">OpenAI</option>
+              <option value="custom">Custom server (OpenAI-compatible)</option>
+            </Select>
+            <p className="text-xs text-slate-500 mt-1">{EMBED_HELP[ep]}</p>
+          </div>
+          {ep === "custom" && (
+            <div><label className="text-sm">Server URL</label>
+              <Input value={form.embed_base_url || ""} onChange={(e) => set("embed_base_url", e.target.value)} placeholder="http://host.docker.internal:11434/v1" />
+              <p className="text-xs text-slate-400 mt-1">API key (if the server needs one): API keys section below. {keys.custom_embed_api_key?.set ? "✓ saved" : ""}</p>
+            </div>
+          )}
+          <div><label className="text-sm">Model <span className="text-xs text-slate-400">(empty = {kb.embed_defaults[ep] || "required"})</span></label>
+            <Input list="embed-models" value={form.embed_model || ""} onChange={(e) => set("embed_model", e.target.value.trim())} placeholder={kb.embed_defaults[ep] || "model name"} />
+            <datalist id="embed-models">{(EMBED_MODELS[ep] || []).map((m) => <option key={m} value={m} />)}</datalist>
+          </div>
+          {ep !== "local" && (
+            <div><label className="text-sm">Vector size <span className="text-xs text-slate-400">(optional, e.g. 768 — smaller is cheaper to store; empty = model default)</span></label>
+              <Input type="number" value={form.embed_dimensions || ""} onChange={(e) => set("embed_dimensions", e.target.value)} placeholder="model default" className="max-w-[160px]" />
+            </div>
+          )}
+          {keyFor[ep] && !keys[keyFor[ep]]?.set && <p className="text-xs text-amber-600">Add the {ep} API key in the section below.</p>}
+          <div className="text-xs bg-slate-50 rounded p-2">
+            Active now: <b>{kb.active_embedder.label}</b>
+            {changed && <div className="text-amber-700 mt-1">Unsaved change — click <b>Save changes</b> (top right) first.</div>}
+            {kb.documents_to_reindex > 0 && (
+              <div className="text-amber-700 mt-1">
+                {kb.documents_to_reindex} document(s) were indexed with a different embedder and are not searched until re-indexed.{" "}
+                <button className="underline" onClick={reindexAll}>Re-index them now</button>
+              </div>
+            )}
+            {reindex && <div className="text-emerald-700 mt-1">{reindex}</div>}
+          </div>
+          <div className="flex items-center gap-2">
+            <Btn variant="ghost" onClick={runTest} disabled={test?.running || changed}>{test?.running ? "Testing…" : "Test embeddings"}</Btn>
+            {test && !test.running && (
+              <span className={`text-xs ${test.ok ? "text-emerald-700" : "text-red-700"}`}>
+                {test.ok ? `✓ ${test.label} → ${test.dims}-number vectors` : `✗ ${test.error}`}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          <h3 className="text-sm font-semibold text-slate-600">Document extraction (reading files)</h3>
+          <p className="text-xs text-slate-400">How text is read from uploaded PDFs and images. Word, Excel and text files are always read locally.</p>
+          <div><label className="text-sm">Provider</label>
+            <Select value={xp} onChange={(e) => { set("extract_provider", e.target.value); set("extract_model", ""); }}>
+              <option value="local">Local only (free; can't read scans or photos)</option>
+              <option value="gemini">Gemini (Google)</option>
+              <option value="claude">Claude (Anthropic)</option>
+              <option value="openai">GPT (OpenAI)</option>
+            </Select>
+          </div>
+          {xp !== "local" && (
+            <>
+              <div><label className="text-sm">Model <span className="text-xs text-slate-400">(empty = {kb.extract_defaults[xp]})</span></label>
+                <Input list="extract-models" value={form.extract_model || ""} onChange={(e) => set("extract_model", e.target.value.trim())} placeholder={kb.extract_defaults[xp]} />
+                <datalist id="extract-models">{(EXTRACT_MODELS[xp] || []).map((m) => <option key={m} value={m} />)}</datalist>
+              </div>
+              <div><label className="text-sm">Use the AI for</label>
+                <Select value={form.extract_mode} onChange={(e) => set("extract_mode", e.target.value)}>
+                  <option value="auto">Images and scanned PDFs only (cheaper)</option>
+                  <option value="always">Every PDF and image (best for Malayalam PDFs and tables)</option>
+                </Select>
+              </div>
+              {!keys[keyFor[xp]]?.set && <p className="text-xs text-amber-600">Add the {xp} API key in the section below.</p>}
+              <p className="text-xs text-slate-400">The file is sent to {xp === "claude" ? "Anthropic" : xp === "gemini" ? "Google" : "OpenAI"}. Each 5 pages is one AI request. Changes apply to the next upload or re-index.</p>
+            </>
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}
 
 function sourceBadge(k) {
   if (!k?.set) return <Badge color="amber">not set</Badge>;
@@ -109,7 +297,12 @@ export default function Settings() {
   function load() {
     api.get("/settings").then((d) => {
       setS(d);
-      setForm({ llm_provider: d.llm_provider, llm_model: d.llm_model, wa_provider: d.wa_provider, meta_phone_number_id: d.meta_phone_number_id });
+      setForm({
+        llm_provider: d.llm_provider, llm_model: d.llm_model, wa_provider: d.wa_provider, meta_phone_number_id: d.meta_phone_number_id, meta_waba_id: d.meta_waba_id,
+        embed_provider: d.kb.embed_provider, embed_model: d.kb.embed_model, embed_dimensions: d.kb.embed_dimensions || "",
+        embed_base_url: d.kb.embed_base_url, extract_provider: d.kb.extract_provider, extract_model: d.kb.extract_model,
+        extract_mode: d.kb.extract_mode,
+      });
     });
   }
   function loadWa() { api.get("/settings/wa/status").then(setWa).catch(() => setWa({ connected: false })); }
@@ -123,7 +316,11 @@ export default function Settings() {
   function set(k, v) { setForm((f) => ({ ...f, [k]: v })); }
 
   async function save() {
-    await api.patch("/settings", { values: form });
+    try {
+      await api.patch("/settings", { values: form });
+    } catch (e) {
+      return alert(e.message);
+    }
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
     load();
@@ -181,6 +378,7 @@ export default function Settings() {
           {form.wa_provider === "cloud" && (
             <>
               <div><label className="text-sm">Phone number ID</label><Input value={form.meta_phone_number_id || ""} onChange={(e) => set("meta_phone_number_id", e.target.value)} /></div>
+              <div><label className="text-sm">WhatsApp Business Account ID <span className="text-xs text-slate-400">(for the Templates page)</span></label><Input value={form.meta_waba_id || ""} onChange={(e) => set("meta_waba_id", e.target.value)} /></div>
               <p className="text-xs text-slate-400">Access token: set it in API keys below. Webhook URL for Meta: <code>https://YOUR-DOMAIN/webhooks/meta</code></p>
             </>
           )}
@@ -197,13 +395,11 @@ export default function Settings() {
         </Card>
       </div>
 
+      <KnowledgeBaseSettings kb={s.kb} form={form} set={set} keys={s.keys} />
+
       <ApiKeys keys={s.keys} onChange={load} />
 
-      <Card className="p-4 mt-4">
-        <h2 className="font-semibold mb-2">Reply tags</h2>
-        <div className="flex flex-wrap gap-2">{s.tags.map((t) => <Badge key={t} color="blue">{t}</Badge>)}</div>
-        <p className="text-xs text-slate-400 mt-2">Every AI reply is classified with one of these tags. Timezone: {s.timezone}.</p>
-      </Card>
+      <TagEditor initial={s.tags} colors={s.tag_colors} timezone={s.timezone} />
     </Page>
   );
 }

@@ -55,9 +55,21 @@ export const api = {
       body: JSON.stringify(body ?? {}),
     }).then(handle),
   del: (p) => fetch(`${BASE}${p}`, { method: "DELETE", headers: authHeaders() }).then(handle),
-  upload: (p, file) => {
+  upload: (p, file, fields = {}) => {
     const fd = new FormData();
     fd.append("file", file);
+    Object.entries(fields).forEach(([k, v]) => fd.append(k, v));
     return fetch(`${BASE}${p}`, { method: "POST", headers: authHeaders(), body: fd }).then(handle);
+  },
+  // download a protected file (needs the login token, so a plain <a href> won't do)
+  async download(p, filename) {
+    const res = await fetch(`${BASE}${p}`, { headers: authHeaders() });
+    if (!res.ok) return handle(res);
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename || "file";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
   },
 };

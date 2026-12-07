@@ -13,6 +13,11 @@ class WhatsAppProvider(ABC):
         """Send an approved template (needed on Cloud API outside the 24h window)."""
         raise NotImplementedError
 
+    @abstractmethod
+    def send_media(self, to: str, path: str, mime: str, filename: str, caption: str = "") -> dict:
+        """Send a file: images show inline, anything else as a document. Returns {wa_message_id, status}."""
+        raise NotImplementedError
+
 
 def get_wa_provider(cfg: dict) -> WhatsAppProvider:
     """cfg from settings_store.wa_config()."""

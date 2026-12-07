@@ -54,6 +54,15 @@ class GroupCreate(BaseModel):
     contact_ids: list[int] = []    # for static
 
 
+class CampaignStepIn(BaseModel):
+    delay_days: int = 3
+    stop_on_reply: bool = True
+    body_en: str = ""
+    body_ml: str = ""
+    template_name: str = ""
+    attachment_document_id: int | None = None
+
+
 class CampaignCreate(BaseModel):
     name: str
     group_id: int
@@ -62,7 +71,9 @@ class CampaignCreate(BaseModel):
     body_en: str = ""
     body_ml: str = ""
     template_name: str = ""
+    attachment_document_id: int | None = None
     active: bool = True
+    steps: list[CampaignStepIn] = []  # follow-ups, in order (become step 2, 3, ...)
 
 
 class SendMessageBody(BaseModel):
@@ -110,19 +121,30 @@ def group_out(g):
 
 def document_out(d):
     return {"id": d.id, "filename": d.filename, "mime": d.mime, "enabled": d.enabled,
-            "status": d.status, "chunk_count": d.chunk_count, "error": d.error}
+            "status": d.status, "chunk_count": d.chunk_count, "error": d.error,
+            "embed_key": d.embed_key, "extracted_by": d.extracted_by, "shareable": d.shareable}
 
 
-def campaign_out(c):
-    return {"id": c.id, "name": c.name, "group_id": c.group_id,
+def step_out(s):
+    return {"step_no": s.step_no, "delay_days": s.delay_days, "stop_on_reply": s.stop_on_reply,
+            "body_en": s.body_en, "body_ml": s.body_ml, "template_name": s.template_name,
+            "attachment_document_id": s.attachment_document_id}
+
+
+def campaign_out(c, steps=None):
+    return {"steps": [step_out(s) for s in (steps or [])],"id": c.id, "name": c.name, "group_id": c.group_id,
             "trigger_type": c.trigger_type, "trigger": c.trigger or {},
             "body_en": c.body_en, "body_ml": c.body_ml,
-            "template_name": c.template_name, "active": c.active}
+            "template_name": c.template_name, "attachment_document_id": c.attachment_document_id,
+            "active": c.active}
 
 
 def message_out(m):
     return {"id": m.id, "conversation_id": m.conversation_id, "direction": m.direction,
             "body": m.body, "tag": m.tag, "sent_by": m.sent_by, "status": m.status,
+            "file": ({"filename": (m.meta or {})["media"].get("filename"), "mime": (m.meta or {})["media"].get("mime")}
+                     if (m.meta or {}).get("media") else None),
+            "error": (m.meta or {}).get("error", ""),
             "created_at": m.created_at.isoformat() if m.created_at else None}
 
 

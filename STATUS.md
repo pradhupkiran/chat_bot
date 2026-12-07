@@ -1,6 +1,6 @@
 # Project Status — WhatsApp Sales AI Agent
 
-_Last updated: 2026-12-06_
+_Last updated: 2026-12-07 (on the high-spec PC)_
 
 Legend: ✅ done & verified · 🟡 built, not yet tested · ❌ not built yet · 🐞 known bug
 
@@ -11,20 +11,29 @@ Legend: ✅ done & verified · 🟡 built, not yet tested · ❌ not built yet �
 | Area | Built | Tested |
 |---|---|---|
 | Docker stack (db, redis, api, worker, wa-bridge, web) | ✅ | ✅ all 6 containers run |
-| Login + admin/salesperson roles | ✅ | 🟡 admin login tested; salesperson view not tested |
+| Login + admin/salesperson roles | ✅ | ✅ salesperson sees only own chats/leads; admin-only APIs now locked (was UI-only) |
 | API keys from admin UI (encrypted) | ✅ | ✅ Gemini key saved + "Test AI connection" OK |
 | AI provider switch (Claude / Gemini / GPT) + any model name | ✅ | 🟡 only **Gemini** tested (`gemini-2.5-flash`) |
 | Knowledge base (upload → index → answer only from docs) | ✅ | ✅ English + Malayalam answers correct, no made-up answers |
+| KB embedding providers (local / Gemini / OpenAI / custom server) | ✅ | 🟡 local switching + re-index verified live (1024 ↔ 384 dims); Gemini/OpenAI/custom only with mocked tests — need keys/a server |
+| KB extraction providers (local / Gemini / Claude / GPT; PDFs + images) | ✅ | 🟡 routing + error messages verified live; real AI extraction needs a key |
 | Handover rules (demo / discount / human / complaint) | ✅ | ✅ in Test box |
-| Contact import (Excel/CSV + column mapping) | ✅ | 🟡 not tested in UI (unit test only) |
-| Groups (smart: renewal due, multi-branch, old leads…) | ✅ | 🟡 not tested in UI |
+| Contact import (Excel/CSV + column mapping) | ✅ | ✅ via API: +91 cleanup, trunk-0, re-import updates (no duplicates) |
+| Groups (smart + static) | ✅ | ✅ via API: smart counts correct; static add/remove works. UI clicks not yet tried |
 | Campaigns / follow-up scheduler | ✅ | 🟡 not tested (no WhatsApp linked yet) |
-| WhatsApp QR mode (wa-bridge) | ✅ | 🐞 **broken — WhatsApp rejects the connection (code 405), no QR shown. See bug 0.** |
+| WhatsApp QR mode (wa-bridge) | ✅ | 🟡 **fixed** — QR now shown in Settings (Baileys 7.1.1). Needs a real phone scan |
 | WhatsApp Cloud API (Meta) | ✅ | 🟡 not tested (needs Meta account + public HTTPS URL) |
 | Inbox (live chats, take over / resume AI) | ✅ | 🟡 not tested |
 | Leads (assign, status, call-back) | ✅ | 🟡 not tested |
-| Dashboard numbers | ✅ | 🟡 page loads; numbers not checked with real data |
-| Backend unit tests | ✅ | ✅ 26 / 26 passing |
+| Dashboard numbers | ✅ | ✅ checked against test data (replies, hot leads, demos, sales, opted out, per salesperson) |
+| Database migrations (Alembic) | ✅ | ✅ fresh DB + old create_all DB both upgrade; no schema drift |
+| Daily DB backup (`backup` service) | ✅ | ✅ first dump written to `./backups` |
+| Editable reply tags (Settings) | ✅ | ✅ live: add tag → used in the AI prompt; built-ins protected |
+| In-panel alerts 🔔 (handover, assigned, call-back due) | ✅ | ✅ live: right people alerted, can't read others' alerts |
+| Send brochures / files (Inbox 📎, campaign attachment, AI sends "shareable" files) | ✅ | 🟡 everything up to WhatsApp verified; real delivery needs a linked phone |
+| Campaign follow-up steps + per-step sent / replied counts | ✅ | ✅ live through scheduler + worker (send itself needs a phone) |
+| Cloud API templates page (create, submit, sync, field mapping) | ✅ | 🟡 Meta calls only with mocked tests — needs a Meta account |
+| Backend unit tests | ✅ | ✅ 118 / 118 passing (incl. tests on a throwaway database) |
 
 ---
 
@@ -61,56 +70,65 @@ Legend: ✅ done & verified · 🟡 built, not yet tested · ❌ not built yet �
 
 ---
 
-## 4. Known bugs / risks (fix before going live)
+## 4. Known bugs / risks
 
-| # | Issue | Impact | Priority |
-|---|---|---|---|
-| 🐞0 | **QR linking does not work.** `wa-bridge` logs show `Connection closed. code= 405` in a loop, so no QR is ever generated. Cause: Baileys `6.7.9` (pinned in `wa-bridge/package.json`) is too old — WhatsApp now refuses its protocol. **Fix plan:** upgrade Baileys to `6.7.24` (maintained legacy line, same API — try first) or `7.x` (latest `7.1.0`; ESM-only, so `index.js` must become ESM / use `import()`; also handles `@lid` senders, see bug 3). Test each with a small script that only checks "QR produced vs 405" before changing the bridge, then rebuild `wa-bridge`, delete the `wa_session` volume, and re-scan. Testing was started on 2026-12-06 but stopped (Docker Hub timeouts on this PC) — do it on the new PC. | No WhatsApp in QR mode at all | **Critical** |
-| 🐞1 | **Business-hours check uses container time (UTC), not IST.** `BUSINESS_HOUR_START/END = 9–20` currently means 14:30–01:30 IST. (`backend/app/scheduler/tasks.py` `_in_business_hours`) | Campaigns sent at wrong hours | **High** |
-| 🐞2 | **Opt-out word "മതി" ("enough")** is used in normal sentences — may wrongly opt customers out. Also plain substring match ("stop" inside other words). (`backend/app/services.py` `OPT_OUT_WORDS`) | Customers silently stop getting messages | **High** |
-| 🐞3 | **QR mode ignores `@lid` senders.** Newer WhatsApp sometimes sends messages from `…@lid` IDs; bridge only accepts `@s.whatsapp.net`. (`wa-bridge/index.js`) | Some customers' messages never reach the AI | High — check during QR test |
-| 🐞4 | **Embedding model loaded twice** (api for Test box + worker). ~2.5 GB each. On this PC (7.4 GB RAM, Docker 3.5 GB) a process can be killed. Fix planned: send Test-box lookup through the worker. | Crash under load on low-RAM PC | Medium (on hold; less important on the high-spec PC) |
-| 🐞5 | **Port 8080 can stick after restarts** on Windows (stale relay). Workaround: `docker compose up -d --force-recreate web` | Panel not reachable | Low |
-| ⚠️6 | No database migrations (tables created with `create_all`). Model/column changes need manual SQL (e.g. vector size change). Add Alembic before production. | Upgrades harder | Medium |
-| ⚠️7 | QR mode = unofficial; WhatsApp can **ban the number** for bulk sending. Use Cloud API for real volume. | Number ban | Business decision |
+| # | Issue | Status |
+|---|---|---|
+| 0 | QR linking failed with code 405 | ✅ **Fixed 2026-12-07.** Bridge moved to Baileys `7.1.1` (ESM, Node 22). Probe on this PC: 6.7.9, 6.7.24 and 7.1.1 all produce a QR when the latest WA version can be fetched, so the 405 on the old PC was most likely the version lookup failing (network) and 6.7.9 falling back to its stale built-in version. 7.1.1's built-in version is current, so it no longer depends on that lookup. Also: unlinking from the phone now wipes the dead session and shows a new QR (it used to stop reconnecting). |
+| 1 | Business hours used UTC | ✅ Fixed. Hours, the daily cap's "today", renewal/`days_ago` groups and campaign dates all use `TIMEZONE` (IST). Tests added. |
+| 2 | Opt-out "മതി" / substring match | ✅ Fixed (`backend/app/optout.py`). Opt-out only when the whole message is an opt-out phrase ("STOP", "unsubscribe", "വേണ്ട", "venda"…). Tests added. |
+| 3 | `@lid` senders ignored | ✅ Fixed in code: `@lid` mapped to the phone via `remoteJidAlt` / Baileys LID store. Unmappable ones are logged ("could not map"). **Watch the wa-bridge log during the phone test.** |
+| 4 | Embedding model loaded twice | ✅ Fixed. KB Test box search runs in the worker (`search_kb` task); api stays ~130 MB. |
+| 5 | Port 8080 can stick after restarts (Windows) | Workaround: `docker compose up -d --force-recreate web` |
+| 6 | No migrations | ✅ Alembic added (`backend/migrations`), runs on api start. See README §6. |
+| 7 | QR mode = unofficial; number can be **banned** for bulk sending | Business decision — use Cloud API for volume |
+| 8 | **New, fixed:** salespeople could call admin APIs directly (read all contacts, start campaigns, assign any chat to themselves, edit others' leads) — only the UI hid them | ✅ Fixed + tests |
+| 9 | **New, fixed:** first embedding-model download hung forever (`hf-xet` client) | ✅ `HF_HUB_DISABLE_XET=1` in the backend image |
 
 ---
 
-## 5. Pending work — do next, in this order (on the high-spec PC)
+## 5. Pending work — next, in this order
 
-1. **Fix QR linking (bug 0)** — upgrade Baileys, rebuild `wa-bridge`, `docker volume rm chatbot_wa_session`, re-scan QR with a test number.
-2. **Fix business hours to use `TIMEZONE` (bug 1)** — in `_in_business_hours` use `datetime.now(ZoneInfo(settings.timezone))`. Add a unit test.
-3. **Fix opt-out matching (bug 2)** — remove "മതി"; match opt-out only when the whole message is an opt-out phrase (e.g. "STOP", "unsubscribe", "വേണ്ട"), not a substring. Add tests.
-4. **Handle `@lid` senders in the bridge (bug 3)** — accept `@lid` JIDs and map them to the phone number (`key.senderPn` / `remoteJidAlt`, or Baileys 7 LID mapping).
-5. **Load the embedding model only in the worker (bug 4)** — have the Knowledge Base Test box run its search through a Celery task instead of loading the model in `api`.
-6. **Full end-to-end test** — section 3 above (contacts → groups → salesperson → WhatsApp chat → handover → campaign → dashboard).
-7. **Add Alembic migrations** (risk 6) before real customer data goes in.
-8. **Go-live security checklist** — section 7.
-9. Then the "not built yet" items below, by priority: static-group UI, follow-up steps, templates manager, send brochures (media), in-panel alerts, editable tags.
+Done on 2026-12-07: old items 1–5 (bugs 0–4), 7 (Alembic), the code parts of 8 (security), and all of 9
+(static groups, follow-up steps, templates, brochures, in-panel alerts, editable tags).
+
+1. **Enter an AI key** — Settings → API keys → Test AI (no key on this PC yet; KB Test box shows a clear error until then).
+2. **Scan the QR** with a **test number** — Settings → Show QR. Then watch `docker compose logs -f wa-bridge` for `could not map` lines (bug 3).
+3. **End-to-end chat test with phones** — section 3, step 5 (normal question, "demo venam" handover + 🔔 alert, Take over / Resume AI, "STOP").
+   Also: Inbox 📎 → send the price list; tick **AI may send** on a brochure and ask "brochure ayakkamo?".
+4. **Campaign test** — section 3, step 6 (2-contact static group with your own numbers → Run now).
+   Add a follow-up with **0 days** to see it go out on the next hourly run; reply from one phone to check it stops.
+5. **Other AI providers** and **real documents** — section 3, steps 7–8.
+   With a key in place, also try Settings → Knowledge base: *Test embeddings* with Gemini/OpenAI,
+   and upload a scanned PDF / photo of the price list with an AI extractor.
+6. **Go-live security** — remaining items in section 7.
+7. If you move to the Cloud API: set the Business Account ID, then Templates → Sync / create + Submit.
 
 ---
 
 ## 6. Not built yet (from the original plan / nice-to-have)
 
-- ❌ Add/remove contacts to **static groups** from the UI (only smart groups can be created in UI).
-- ❌ Campaign **follow-up steps** ("if no reply after N days, send message 2").
-- ❌ Message templates manager for Cloud API (template name is typed on the campaign).
-- ❌ In-panel notifications (handover alerts currently go to the salesperson's WhatsApp only).
-- ❌ Per-campaign reply/conversion stats on the Dashboard; date-range charts.
-- ❌ Sending images/PDF brochures over WhatsApp (`send_media`).
-- ❌ Editable tag list in Settings (tags are fixed: interested, demo_requested, call_back_later, not_interested, complaint).
+- ✅ Static groups from the UI: create on Groups; Contacts → tick → **Add to group**; Groups → View contacts → Remove. (Built 2026-12-07.)
+- ✅ Campaign **follow-up steps** — Campaigns → Edit → + Add follow-up (N days, "only if no reply"). (2026-12-07)
+- ✅ **Templates** page for the Cloud API — create + submit to Meta, Sync, choose fields for {{1}}, {{2}}. (2026-12-07)
+- ✅ **In-panel alerts** — 🔔 in the sidebar: handovers, assignments, call-backs due (9:00 daily); optional desktop pop-ups. (2026-12-07)
+- ✅ **Send brochures/images** — Inbox 📎, campaign attachment, AI sends files marked **AI may send**. (2026-12-07)
+- ✅ **Editable reply tags** — Settings → Reply tags (label, colour, AI description, hand over, hot). (2026-12-07)
+- 🟡 Per-campaign sent / replied counts are on the Campaigns page; Dashboard date-range charts not built.
+- ❌ Customers' incoming photos/PDFs are not read yet (only text messages reach the AI).
 - ❌ Code protection / licence kill-switch — **deferred by decision**.
 
 ---
 
 ## 7. Before going live (security)
 
-- [ ] Change `ADMIN_PASSWORD`, `SECRET_KEY`, `POSTGRES_PASSWORD`, `WA_BRIDGE_TOKEN`, `META_VERIFY_TOKEN` in `.env`.
+- [x] `SECRET_KEY`, `POSTGRES_PASSWORD`, `WA_BRIDGE_TOKEN`, `META_VERIFY_TOKEN` — random values generated in this PC's `.env`.
+- [ ] Change `ADMIN_PASSWORD` (still `admin12345`; the api logs a SECURITY warning until changed). `.env` only sets it on the *first* boot (admin already exists here), and the panel has no change-password screen yet. Change it through the API (`PATCH /api/users/1` with `{"password": "..."}`) and also update `.env` so the startup warning stops.
 - [ ] Note: API keys saved in the panel are encrypted with `SECRET_KEY` — **change SECRET_KEY first, then enter keys** (changing it later makes saved keys unreadable; just re-enter them).
 - [ ] Put the panel behind HTTPS (domain + reverse proxy) — required anyway for the Meta webhook.
-- [ ] Restrict CORS (currently `*`) and close port 8000 to the outside (only nginx 8080/443 needed).
-- [ ] Set `META_APP_SECRET` so webhook signatures are verified.
-- [ ] Database backups (`pg_dump`) on a schedule.
+- [x] CORS off by default (`CORS_ORIGINS` in `.env`); port 8000 bound to `127.0.0.1` only.
+- [ ] Set `META_APP_SECRET` so webhook signatures are verified (verification code exists; api warns if Cloud mode is on without it).
+- [x] Daily `pg_dump` by the `backup` service into `./backups` (14 days kept). Copy that folder off the PC regularly.
 
 ---
 

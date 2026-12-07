@@ -61,10 +61,25 @@ def add_members(group_id: int, contact_ids: list[int], db: Annotated[Session, De
     if not g or g.kind != "static":
         raise HTTPException(status_code=400, detail="Can only add members to a static group")
     existing = {m.contact_id for m in db.query(GroupMember).filter(GroupMember.group_id == group_id)}
-    for cid in contact_ids:
-        if cid not in existing:
-            db.add(GroupMember(group_id=group_id, contact_id=cid))
+    valid = {cid for (cid,) in db.query(Contact.id).filter(Contact.id.in_(contact_ids))} if contact_ids else set()
+    added = 0
+    for cid in valid - existing:
+        db.add(GroupMember(group_id=group_id, contact_id=cid))
+        added += 1
     db.commit()
+    return {"ok": True, "added": added, "count": _count(db, g)}
+
+
+@router.post("/{group_id}/members/remove")
+def remove_members(group_id: int, contact_ids: list[int], db: Annotated[Session, Depends(get_db)], _: Annotated[User, Depends(current_user)]):
+    g = db.get(Group, group_id)
+    if not g or g.kind != "static":
+        raise HTTPException(status_code=400, detail="Can only remove members from a static group")
+    if contact_ids:
+        db.query(GroupMember).filter(
+            GroupMember.group_id == group_id, GroupMember.contact_id.in_(contact_ids)
+        ).delete(synchronize_session=False)
+        db.commit()
     return {"ok": True, "count": _count(db, g)}
 
 

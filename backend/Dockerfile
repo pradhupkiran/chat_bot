@@ -1,9 +1,12 @@
 FROM python:3.12-slim
 
+# HF_HUB_DISABLE_XET: the hf-xet download client can hang forever on the first
+# embedding-model download; plain HTTPS downloads are reliable.
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
-    FASTEMBED_CACHE_PATH=/models
+    FASTEMBED_CACHE_PATH=/models \
+    HF_HUB_DISABLE_XET=1
 
 WORKDIR /app
 

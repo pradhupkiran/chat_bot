@@ -24,4 +24,9 @@ celery_app.conf.beat_schedule = {
         "task": "app.scheduler.tasks.evaluate_campaigns",
         "schedule": crontab(minute=0),
     },
+    # bell alerts for call-backs due today (crontab uses settings.timezone, i.e. IST)
+    "callback-reminders-morning": {
+        "task": "app.scheduler.tasks.callback_reminders",
+        "schedule": crontab(hour=9, minute=0),
+    },
 }

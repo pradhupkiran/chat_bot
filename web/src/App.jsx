@@ -12,6 +12,8 @@ import Inbox from "./pages/Inbox.jsx";
 import Leads from "./pages/Leads.jsx";
 import Settings from "./pages/Settings.jsx";
 import Users from "./pages/Users.jsx";
+import Templates from "./pages/Templates.jsx";
+import Bell from "./Bell.jsx";
 
 const NAV = [
   { to: "/", label: "Dashboard", admin: false },
@@ -21,6 +23,7 @@ const NAV = [
   { to: "/groups", label: "Groups", admin: true },
   { to: "/knowledge", label: "Knowledge Base", admin: true },
   { to: "/campaigns", label: "Campaigns", admin: true },
+  { to: "/templates", label: "Templates", admin: true },
   { to: "/users", label: "Salespeople", admin: true },
   { to: "/settings", label: "Settings", admin: true },
 ];
@@ -32,6 +35,7 @@ function Layout({ user, onLogout, children }) {
         <div className="px-5 py-4 text-lg font-semibold border-b border-slate-700">
           💬 Sales AI
         </div>
+        <div className="px-3 pt-3"><Bell /></div>
         <nav className="flex-1 p-3 space-y-1">
           {NAV.filter((n) => !n.admin || user.role === "admin").map((n) => (
             <NavLink
@@ -110,6 +114,7 @@ export default function App() {
         {admin && <Route path="/groups" element={<Groups />} />}
         {admin && <Route path="/knowledge" element={<Knowledge />} />}
         {admin && <Route path="/campaigns" element={<Campaigns />} />}
+        {admin && <Route path="/templates" element={<Templates />} />}
         {admin && <Route path="/users" element={<Users />} />}
         {admin && <Route path="/settings" element={<Settings />} />}
         <Route path="/login" element={<Navigate to="/" replace />} />

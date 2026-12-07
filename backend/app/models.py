@@ -6,7 +6,6 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from pgvector.sqlalchemy import Vector
 
 from .db import Base
-from .config import settings
 
 # ---- simple string "enums" (kept as plain text to avoid migration pain) ----
 ROLE_ADMIN = "admin"
@@ -18,10 +17,23 @@ CONTACT_STATUSES = [
     "renewal_due", "not_interested", "old_lead",
 ]
 
-# reply tags
-DEFAULT_TAGS = [
-    "interested", "demo_requested", "call_back_later", "not_interested", "complaint",
+# reply tags. Admins can edit these in Settings (stored in app_settings "tags");
+# built-in ones can be changed but not deleted (the dashboard counts them).
+DEFAULT_TAG_DEFS = [
+    {"name": "interested", "label": "🔥 Interested", "color": "green", "hot": True, "handover": False,
+     "description": "shows buying interest or asks how to buy"},
+    {"name": "demo_requested", "label": "📅 Demo requested", "color": "blue", "hot": True, "handover": True,
+     "description": "asks for a demo, trial or visit"},
+    {"name": "call_back_later", "label": "⏰ Call back later", "color": "amber", "hot": False, "handover": False,
+     "description": "busy now, asks to be contacted later"},
+    {"name": "not_interested", "label": "🚫 Not interested", "color": "slate", "hot": False, "handover": False,
+     "description": "says no, not needed, already has a product"},
+    {"name": "complaint", "label": "⚠️ Complaint", "color": "red", "hot": False, "handover": True,
+     "description": "reports a problem, complaint or asks for a refund"},
 ]
+BUILTIN_TAGS = [t["name"] for t in DEFAULT_TAG_DEFS]
+DEFAULT_TAGS = BUILTIN_TAGS  # old name, kept for imports
+TAG_COLORS = ["green", "blue", "amber", "slate", "red"]
 
 
 class User(Base):
@@ -80,6 +92,13 @@ class Document(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending")  # pending|indexing|indexed|error
     chunk_count: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str] = mapped_column(Text, default="")
+    # which embedder made this document's vectors (rag/embed.py Embedder.key);
+    # search only uses documents whose key matches the active embedder
+    embed_key: Mapped[str] = mapped_column(String(512), default="", server_default="")
+    # which extractor read the file: "local" or e.g. "gemini / gemini-2.5-flash"
+    extracted_by: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    # the AI may send this file to customers who ask for it (brochure, price list...)
+    shareable: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -89,7 +108,8 @@ class DocChunk(Base):
     document_id: Mapped[int] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
     ordinal: Mapped[int] = mapped_column(Integer, default=0)
     text: Mapped[str] = mapped_column(Text)
-    embedding = mapped_column(Vector(settings.embed_dim), nullable=True)
+    # no fixed size: each embedding provider/model makes vectors of its own length
+    embedding = mapped_column(Vector(), nullable=True)
 
 
 class Conversation(Base):
@@ -143,28 +163,73 @@ class Campaign(Base):
     body_en: Mapped[str] = mapped_column(Text, default="")
     body_ml: Mapped[str] = mapped_column(Text, default="")
     template_name: Mapped[str] = mapped_column(String(255), default="")  # for cloud-api outside 24h
+    # optional brochure / image sent after the message (a knowledge-base document)
+    attachment_document_id: Mapped[int | None] = mapped_column(
+        ForeignKey("documents.id", ondelete="SET NULL"), nullable=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class CampaignStep(Base):
+    """A follow-up: "if no reply N days after the previous message, send this".
+    Step 1 is the campaign's own message; follow-ups are numbered 2, 3, ..."""
+    __tablename__ = "campaign_steps"
+    __table_args__ = (UniqueConstraint("campaign_id", "step_no", name="uq_campaign_step"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    campaign_id: Mapped[int] = mapped_column(ForeignKey("campaigns.id", ondelete="CASCADE"), index=True)
+    step_no: Mapped[int] = mapped_column(Integer)
+    delay_days: Mapped[int] = mapped_column(Integer, default=3)
+    stop_on_reply: Mapped[bool] = mapped_column(Boolean, default=True)
+    body_en: Mapped[str] = mapped_column(Text, default="")
+    body_ml: Mapped[str] = mapped_column(Text, default="")
+    template_name: Mapped[str] = mapped_column(String(255), default="")
+    attachment_document_id: Mapped[int | None] = mapped_column(
+        ForeignKey("documents.id", ondelete="SET NULL"), nullable=True)
+
+
 class CampaignSend(Base):
     __tablename__ = "campaign_sends"
-    __table_args__ = (UniqueConstraint("campaign_id", "contact_id", name="uq_campaign_contact"),)
+    __table_args__ = (UniqueConstraint("campaign_id", "contact_id", "step", name="uq_campaign_contact_step"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     campaign_id: Mapped[int] = mapped_column(ForeignKey("campaigns.id", ondelete="CASCADE"), index=True)
     contact_id: Mapped[int] = mapped_column(ForeignKey("contacts.id", ondelete="CASCADE"), index=True)
+    step: Mapped[int] = mapped_column(Integer, default=1, server_default="1")  # 1 = main message
     status: Mapped[str] = mapped_column(String(20), default="queued")  # queued|sent|failed|skipped
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class Template(Base):
+    """WhatsApp Cloud API message template (needed to message a customer outside the
+    24-hour window). Created here and submitted to Meta, or synced from Meta."""
     __tablename__ = "templates"
+    __table_args__ = (UniqueConstraint("name", "language", name="uq_template_name_language"),)
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(255), unique=True)
-    language: Mapped[str] = mapped_column(String(10), default="en")
+    name: Mapped[str] = mapped_column(String(255))
+    language: Mapped[str] = mapped_column(String(10), default="en")  # Meta code: en, en_US, ml...
+    body: Mapped[str] = mapped_column(Text, default="")  # with {{1}}, {{2}} placeholders
+    # draft (only here) | PENDING | APPROVED | REJECTED | PAUSED | DISABLED (from Meta)
+    status: Mapped[str] = mapped_column(String(20), default="draft")
+    category: Mapped[str] = mapped_column(String(20), default="MARKETING", server_default="MARKETING")
+    # contact fields that fill {{1}}, {{2}}, ... e.g. ["name", "product"]
+    params: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    meta_id: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    rejected_reason: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=True)
+
+
+class Notification(Base):
+    """In-panel alert for one user (bell icon): handovers, assignments, call-backs due."""
+    __tablename__ = "notifications"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(30), default="info")  # handover|assigned|callback|info
+    title: Mapped[str] = mapped_column(String(255), default="")
     body: Mapped[str] = mapped_column(Text, default="")
-    status: Mapped[str] = mapped_column(String(20), default="approved")
+    link: Mapped[str] = mapped_column(String(255), default="")  # panel route, e.g. /inbox?c=12
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
 
 
 class AppSetting(Base):

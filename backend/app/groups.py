@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from sqlalchemy import and_
 from sqlalchemy.orm import Session, Query
 from .models import Contact
+from .utils import local_today
 
 _FIELD = {
     "name": Contact.name, "phone": Contact.phone, "shop_type": Contact.shop_type,
@@ -41,8 +42,9 @@ def _clause(cond: dict):
     if op == "contains":
         return col.ilike(f"%{val}%")
     if op == "days_ago_between":
-        lo = date.today() - timedelta(days=int(cond.get("max", 0)))
-        hi = date.today() - timedelta(days=int(cond.get("min", 0)))
+        today = local_today()
+        lo = today - timedelta(days=int(cond.get("max", 0)))
+        hi = today - timedelta(days=int(cond.get("min", 0)))
         return and_(col >= lo, col <= hi)
     return None
 

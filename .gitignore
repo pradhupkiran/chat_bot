@@ -21,6 +21,7 @@ uploads/
 data/
 *.sqlite
 wa-session/
+backups/
 .fastembed_cache/
 
 # local logs

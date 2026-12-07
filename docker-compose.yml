@@ -30,8 +30,10 @@ services:
     volumes:
       - uploads:/app/uploads
       - models:/models
+    # only reachable from this PC (debugging / Vite dev proxy).
+    # The outside world goes through nginx (web) on 8080/443.
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
 
   worker:
     build: ./backend
@@ -60,6 +62,32 @@ services:
       - api
     volumes:
       - wa_session:/app/wa-session
+
+  # daily pg_dump into ./backups (keeps the last BACKUP_KEEP_DAYS days)
+  backup:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB}
+      KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+      TZ: ${TIMEZONE:-Asia/Kolkata}
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./backups:/backups
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          f=/backups/chatbot-$$(date +%Y%m%d-%H%M).dump
+          if pg_dump -Fc -f "$$f.part"; then mv "$$f.part" "$$f"; echo "backup ok: $$f"; else rm -f "$$f.part"; echo "backup FAILED"; fi
+          find /backups -name 'chatbot-*.dump' -mtime +$$KEEP_DAYS -delete
+          sleep 86400
+        done
 
   web:
     build: ./web

@@ -1,13 +1,9 @@
-FROM node:20-slim
+FROM node:22-slim
 
 WORKDIR /app
 
-# Baileys pulls libsignal from GitHub, so npm needs git
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-
-COPY package.json ./
-RUN npm install --omit=dev
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
 
 COPY . .
 

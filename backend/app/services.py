@@ -9,8 +9,9 @@ from .models import Contact, Conversation, Message, Lead, User, ROLE_ADMIN
 from .settings_store import wa_config
 from .whatsapp import get_wa_provider
 from .agent.reply import generate_reply
+from .optout import is_opt_out
+from .notify import notify, recipients
 
-OPT_OUT_WORDS = ["stop", "unsubscribe", "remove me", "വേണ്ട", "no more", "മതി"]
 
 
 def get_or_create_contact(db: Session, phone: str, name: str = "") -> Contact:
@@ -45,8 +46,8 @@ def record_inbound(db: Session, phone: str, text: str, wa_message_id: str = "", 
     conv.last_message_at = now
     conv.window_expires_at = now + timedelta(hours=24)  # 24h free-text window (cloud api)
 
-    # opt-out detection
-    if any(w in text.lower() for w in OPT_OUT_WORDS):
+    # opt-out detection: only when the whole message is an opt-out phrase
+    if is_opt_out(text):
         contact.opted_out = True
 
     msg = Message(
@@ -91,6 +92,36 @@ def send_outbound(db: Session, conv: Conversation, text: str, sent_by: str, tag:
     return msg
 
 
+def send_media_outbound(db: Session, conv: Conversation, path: str, filename: str, mime: str = "",
+                        caption: str = "", sent_by: str = "human", document_id: int | None = None,
+                        tag: str = "") -> Message:
+    """Send a file to the customer and record it in the chat (failures are recorded, not raised)."""
+    from .whatsapp.media import guess_mime, check_sendable
+    contact = db.get(Contact, conv.contact_id)
+    cfg = wa_config(db)
+    mime = guess_mime(filename, mime)
+    media = {"filename": filename, "mime": mime, "path": path, "document_id": document_id}
+    status, wa_id, error = "sent", "", ""
+    try:
+        check_sendable(path, filename, mime, cfg.get("provider", "web"))
+        res = get_wa_provider(cfg).send_media(contact.phone, path, mime, filename, caption)
+        wa_id = res.get("wa_message_id", "")
+        status = res.get("status", "sent")
+    except Exception as e:  # keep a record of the failed attempt
+        status, error = "failed", str(e)[:300]
+    meta = {"media": media, **({"error": error} if error else {})}
+    msg = Message(
+        conversation_id=conv.id, direction="out", body=caption or f"📎 {filename}", sent_by=sent_by,
+        tag=tag, status=status, wa_message_id=wa_id, meta=meta,
+    )
+    if status != "failed":
+        conv.last_message_at = datetime.now(timezone.utc)
+    db.add(msg)
+    db.commit()
+    db.refresh(msg)
+    return msg
+
+
 def _assignee_for(db: Session, conv: Conversation) -> User | None:
     if conv.assigned_user_id:
         return db.get(User, conv.assigned_user_id)
@@ -109,6 +140,13 @@ def create_handover_lead(db: Session, conv: Conversation, tag: str, reason: str)
     db.add(lead)
     db.commit()
     db.refresh(lead)
+
+    # in-panel alert (bell): the assigned salesperson, or all admins if unassigned
+    contact = db.get(Contact, conv.contact_id)
+    who = (contact.name or contact.phone) if contact else "a customer"
+    label = (tag or "interested").replace("_", " ")
+    notify(db, recipients(db, conv.assigned_user_id), "handover",
+           f"New hot lead: {who} ({label})", reason or "Customer needs attention", f"/inbox?c={conv.id}")
 
     # best-effort WhatsApp alert to the assignee
     if assignee and assignee.phone:
@@ -150,10 +188,23 @@ def process_inbound(db: Session, message_id: int) -> dict:
     db.add(msg)
     db.commit()
 
-    if result["handover"]:
-        send_outbound(db, conv, result["reply"], sent_by="ai", tag=result["tag"])
-        create_handover_lead(db, conv, result["tag"], result["handover_reason"])
-        return {"handover": True, "tag": result["tag"], "reason": result["handover_reason"]}
-
     send_outbound(db, conv, result["reply"], sent_by="ai", tag=result["tag"])
-    return {"handover": False, "tag": result["tag"]}
+    attached = _send_ai_attachment(db, conv, result.get("attach", ""), result["tag"])
+
+    if result["handover"]:
+        create_handover_lead(db, conv, result["tag"], result["handover_reason"])
+        return {"handover": True, "tag": result["tag"], "reason": result["handover_reason"], "attached": attached}
+    return {"handover": False, "tag": result["tag"], "attached": attached}
+
+
+def _send_ai_attachment(db: Session, conv: Conversation, filename: str, tag: str) -> str:
+    """Send the brochure the AI chose (already checked to be shareable)."""
+    if not filename:
+        return ""
+    from .agent.reply import shareable_documents
+    doc = shareable_documents(db).get(filename)
+    if not doc:
+        return ""
+    msg = send_media_outbound(db, conv, doc.path, doc.filename, doc.mime, sent_by="ai",
+                              document_id=doc.id, tag=tag)
+    return doc.filename if msg.status != "failed" else ""

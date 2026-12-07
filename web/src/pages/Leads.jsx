@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { Page, Card, Btn, Input, Select, Badge, TAG_LABELS, tagColor } from "../ui.jsx";
+import { Page, Card, Btn, Input, Select, Badge, useTags, TagBadge } from "../ui.jsx";
 
 export default function Leads({ user }) {
   const [leads, setLeads] = useState([]);
   const [users, setUsers] = useState([]);
+  const tags = useTags();
 
   function load() {
     api.get("/leads").then(setLeads).catch((e) => alert(e.message));
@@ -34,7 +35,7 @@ export default function Leads({ user }) {
                   <div className="font-medium">{l.contact?.name || l.contact?.phone}</div>
                   <div className="text-xs text-slate-500">{l.contact?.phone}</div>
                 </td>
-                <td className="p-3"><Badge color={tagColor(l.tag)}>{TAG_LABELS[l.tag] || l.tag || "—"}</Badge></td>
+                <td className="p-3"><TagBadge tags={tags} tag={l.tag} /></td>
                 <td className="p-3 text-xs text-slate-500 max-w-[180px]">{l.reason}</td>
                 <td className="p-3">
                   {user.role === "admin" ? (

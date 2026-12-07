@@ -1,5 +1,20 @@
 import re
 from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
+
+def local_now() -> datetime:
+    """Current time in the business timezone (settings.timezone, e.g. Asia/Kolkata).
+
+    Containers run in UTC, so plain datetime.now()/date.today() would be
+    5h30m behind in India.
+    """
+    from .config import settings
+    return datetime.now(ZoneInfo(settings.timezone))
+
+
+def local_today() -> date:
+    return local_now().date()
 
 
 def normalize_phone(raw: str, default_cc: str = "91") -> str | None:
